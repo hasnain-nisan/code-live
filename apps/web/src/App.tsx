@@ -1,37 +1,76 @@
-import { useState, useEffect } from "react";
-import { WebContainer } from "@webcontainer/api";
+import { useContainer } from "./hooks/useContainer";
+import { bootstrapProject } from "./lib/bootstrapProject";
+import FileTree from "./components/FileTree";
+import CodeEditor from "./components/CodeEditor";
+import { useEffect, useState } from "react";
 
-let webcontainer: WebContainer | null = null; // global singleton
-
-function App() {
-  const [bootLog, setBootLog] = useState("Booting WebContainer...\n");
+export default function App() {
+  const container = useContainer();
+  const [files, setFiles] = useState<Record<string, string>>({});
+  const [activePath, setActivePath] = useState<string | null>(null);
 
   useEffect(() => {
-    async function bootWebContainer() {
-      webcontainer ??= await WebContainer.boot();
+    if (!container) return;
 
-      const proc = await webcontainer.spawn("node", [
-        "-e",
-        'console.log("Node run inside browser!!!")',
-      ]);
+    async function load() {
+      const root = await bootstrapProject(container); // '/project'
+      const list = await container.fs.readdir(root);
 
-      proc.output.pipeTo(
-        new WritableStream({
-          write(data) {
-            setBootLog((log) => log + data);
-          },
-        })
-      );
+      console.log(list, "list");
+
+      const map: Record<string, string> = {};
+
+      for (const f of list) {
+        if (!f.isDirectory) {
+          const path = `${root}/${f}`;
+          console.log(path, "path");
+          map[path] = await container.fs.readFile(path, "utf-8");
+        }
+      }
+
+      console.log(map, "map");
+
+      setFiles(map);
+      setActivePath(Object.keys(map)[0] ?? null);
     }
 
-    bootWebContainer();
-  }, []);
+    load();
+  }, [container]);
+
+  if (!container) return <p className="p-8">Booting WebContainer…</p>;
 
   return (
-    <pre style={{ padding: 32, fontSize: 14 }}>
-      {bootLog}
-    </pre>
+    <div className="flex h-screen">
+      {/* Sidebar */}
+      <aside className="w-64 border-r p-4">
+        <h2 className="font-bold mb-2">Files</h2>
+        <FileTree
+          container={container}
+          root="/project"
+          onSelect={setActivePath}
+          activePath={activePath}
+        />
+      </aside>
+
+      {/* Editor */}
+      <main className="flex-1 flex flex-col">
+        <header className="border-b px-4 py-2 text-sm text-gray-600">
+          {activePath}
+        </header>
+
+        <div className="flex-1">
+          {activePath && (
+            <CodeEditor
+              container={container}
+              path={activePath}
+              content={files[activePath] || ""}
+              onChange={(val) =>
+                setFiles((f) => ({ ...f, [activePath]: val || "" }))
+              }
+            />
+          )}
+        </div>
+      </main>
+    </div>
   );
 }
-
-export default App;
